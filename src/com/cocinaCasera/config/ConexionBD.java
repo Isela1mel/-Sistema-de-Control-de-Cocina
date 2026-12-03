@@ -8,7 +8,7 @@ public class ConexionBD {
 
     private static final String URL = System.getenv()
             .getOrDefault("DB_URL",
-                    "jdbc:mysql://localhost:3306/cocina_casera?serverTimezone=UTC");
+                    "jdbc:mysql://localhost:3306/cocina_casera?connectionTimeZone=LOCAL");
 
     private static final String USUARIO = System.getenv("DB_USER");
     private static final String PASSWORD = System.getenv("DB_PASSWORD");

@@ -2,6 +2,7 @@ package com.cocinaCasera.ui;
 
 import javax.swing.*;
 import com.cocinaCasera.dao.InventarioDAO;
+import com.cocinaCasera.dao.RecetaImagenDAO;   // [NUEVO]
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
@@ -25,6 +26,11 @@ public class PanelReceta extends JPanel {
     private JTable tablaIngredientes;
     private Consumer<DatosReceta> onGuardarEdicion;
     private Runnable onCancelarEdicion;
+    private JComboBox<String> comboIngredientes;   // [NUEVO] para recargar los ingredientes
+    private JTextField txtImagen;                  // [NUEVO] imagen elegida (opcional)
+    private String rutaImagen;                     // [NUEVO]
+    private static final String PLACEHOLDER_NOMBRE = "Ej. Hot Cakes Tradicionales";   // [NUEVO]
+    private static final String SIN_IMAGEN = "Sin imagen"; // [NUEVO]
 
     public PanelReceta() {
         this(false, null, null);
@@ -69,6 +75,11 @@ public class PanelReceta extends JPanel {
         gbc.gridx = 1; gbc.gridwidth = 3;
         txtNombreReceta = new JTextField("Ej. Hot Cakes Tradicionales", 25);
         txtNombreReceta.setFont(new Font("Segoe UI", Font.PLAIN, 14));
+        txtNombreReceta.addFocusListener(new java.awt.event.FocusAdapter() {   // [NUEVO] el ejemplo se borra al escribir
+            @Override public void focusGained(java.awt.event.FocusEvent fe) {
+                if (PLACEHOLDER_NOMBRE.equals(txtNombreReceta.getText())) txtNombreReceta.setText("");
+            }
+        });
         pnlDatos.add(txtNombreReceta, gbc);
 
         gbc.gridwidth = 1;
@@ -79,8 +90,10 @@ public class PanelReceta extends JPanel {
 
         gbc.gridx = 1;
         JComboBox<String> comboIngredientes = new JComboBox<>();
+        this.comboIngredientes = comboIngredientes;   // [NUEVO]
         try { for (InventarioDAO.Ingrediente ing : new InventarioDAO().ingredientes()) comboIngredientes.addItem(ing.id + " - " + ing.nombre + " (" + ing.unidad + ")"); }
         catch (SQLException ex) { JOptionPane.showMessageDialog(this, "No se pudieron cargar ingredientes: " + ex.getMessage()); }
+        AutoCompletarCombo.instalar(comboIngredientes);   // [NUEVO] RF-01: escribe para buscar el ingrediente
         comboIngredientes.setFont(new Font("Segoe UI", Font.PLAIN, 14));
         pnlDatos.add(comboIngredientes, gbc);
 
@@ -119,6 +132,27 @@ public class PanelReceta extends JPanel {
         pnlDatos.add(btnAddIngrediente, gbc);
         gbc.gridx = 2;
         pnlDatos.add(btnQuitarIngrediente, gbc);
+
+        // [NUEVO] Imagen de la receta (opcional)
+        gbc.gridx = 0; gbc.gridy = 3;
+        JLabel lblImagen = new JLabel("Imagen (opcional):");
+        lblImagen.setFont(new Font("Segoe UI", Font.BOLD, 13));
+        pnlDatos.add(lblImagen, gbc);
+        gbc.gridx = 1;
+        txtImagen = new JTextField(SIN_IMAGEN, 25);
+        txtImagen.setEditable(false);
+        pnlDatos.add(txtImagen, gbc);
+        JButton btnElegirImagen = new JButton("Elegir imagen...");
+        btnElegirImagen.addActionListener(ev -> {
+            String ruta = SelectorImagenReceta.elegir(this);
+            if (ruta != null) { rutaImagen = ruta; txtImagen.setText(ruta); }
+        });
+        gbc.gridx = 2;
+        pnlDatos.add(btnElegirImagen, gbc);
+        JButton btnQuitarImagen = new JButton("Quitar imagen");
+        btnQuitarImagen.addActionListener(ev -> limpiarImagen());
+        gbc.gridx = 3;
+        pnlDatos.add(btnQuitarImagen, gbc);
 
         // Panel Central: Tabla y Pasos
         JPanel pnlCentroSplit = new JPanel(new GridLayout(2, 1, 10, 10));
@@ -170,13 +204,29 @@ public class PanelReceta extends JPanel {
 
         // Eventos
         btnAddIngrediente.addActionListener(e -> {
-            String insumoSeleccionado = (String) comboIngredientes.getSelectedItem();
-            if (insumoSeleccionado == null) { JOptionPane.showMessageDialog(this, "No hay ingredientes disponibles en la base de datos."); return; }
+            String insumoSeleccionado = AutoCompletarCombo.seleccion(comboIngredientes);   // [NUEVO] solo ingredientes válidos
+            if (insumoSeleccionado == null) { JOptionPane.showMessageDialog(this, "Elige un ingrediente de la lista (escribe para buscar y selecciónalo)."); return; }
             String cantidad = txtCantidadReq.getText().trim();
             if(!cantidad.isEmpty()) {
                 int separador = insumoSeleccionado.indexOf(" - ");
                 String idSeleccionado = insumoSeleccionado.substring(0, separador).trim();
                 String nombreSeleccionado = insumoSeleccionado.substring(separador + 3).trim();
+                // [NUEVO] Validaciones: cantidad numérica mayor que cero e ingrediente no repetido
+                try {
+                    if (new BigDecimal(cantidad.replace(",", ".")).signum() <= 0) throw new NumberFormatException();
+                } catch (NumberFormatException nfe) {
+                    JOptionPane.showMessageDialog(this, "La cantidad requerida debe ser un número mayor que cero.",
+                            "Cantidad inválida", JOptionPane.WARNING_MESSAGE);
+                    return;
+                }
+                for (int fila = 0; fila < modeloTablaIngredientes.getRowCount(); fila++) {
+                    if (idSeleccionado.equals(String.valueOf(modeloTablaIngredientes.getValueAt(fila, 0)))) {
+                        JOptionPane.showMessageDialog(this,
+                                "Ese ingrediente ya está en la receta. Quítalo primero si quieres cambiar su cantidad.",
+                                "Ingrediente repetido", JOptionPane.WARNING_MESSAGE);
+                        return;
+                    }
+                }
                 modeloTablaIngredientes.addRow(new Object[]{idSeleccionado, nombreSeleccionado, cantidad});
                 txtCantidadReq.setText("");
             } else {
@@ -203,6 +253,7 @@ public class PanelReceta extends JPanel {
             txtPorciones.setText("");
             txtPasos.setText("");
             modeloTablaIngredientes.setRowCount(0); // Vaciar tabla
+            limpiarImagen();   // [NUEVO]
         });
 
         btnGuardarReceta.addActionListener(e -> {
@@ -213,8 +264,14 @@ public class PanelReceta extends JPanel {
                     Map<Integer, BigDecimal> detalle = new LinkedHashMap<>();
                     for (Object[] fila : receta.detalleIngredientes) detalle.put(Integer.parseInt(String.valueOf(fila[0])), new BigDecimal(String.valueOf(fila[2]).replace(",", ".")));
                     new InventarioDAO().guardarReceta(receta.nombre, Integer.parseInt(receta.porciones.replace(" porciones", "")), receta.pasos, detalle);
+                    // [NUEVO] Asocia la imagen elegida (si hay) a la receta recién guardada
+                    try { new RecetaImagenDAO().asignar(receta.nombre, rutaImagen); }
+                    catch (SQLException exImg) {
+                        JOptionPane.showMessageDialog(this, "La receta se guardó, pero no se pudo asociar la imagen: " + exImg.getMessage());
+                    }
                     JOptionPane.showMessageDialog(this, "Receta guardada correctamente en MySQL.");
                     txtNombreReceta.setText(""); txtPorciones.setText("3"); txtPasos.setText(""); modeloTablaIngredientes.setRowCount(0);
+                    limpiarImagen();   // [NUEVO]
                 } catch (Exception ex) { JOptionPane.showMessageDialog(this, "No se pudo guardar la receta: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE); }
                 return;
             }
@@ -224,12 +281,32 @@ public class PanelReceta extends JPanel {
         add(card, BorderLayout.CENTER);
     }
 
-    static PanelReceta crearFormularioEdicion(String nombre, String ingredientes, String porciones, Object detalleGuardado, String pasos,
+    /** [NUEVO] Vuelve a leer los ingredientes de MySQL (para ver los registrados después de abrir la app). */
+    public void recargarIngredientes() {
+        if (comboIngredientes == null) return;
+        try {
+            List<String> items = new ArrayList<>();
+            for (InventarioDAO.Ingrediente ing : new InventarioDAO().ingredientes())
+                items.add(ing.id + " - " + ing.nombre + " (" + ing.unidad + ")");
+            AutoCompletarCombo.establecerItems(comboIngredientes, items);
+        } catch (SQLException ex) {
+            // Se conserva la lista actual si no se puede consultar.
+        }
+    }
+
+    private void limpiarImagen() {   // [NUEVO]
+        rutaImagen = null;
+        if (txtImagen != null) txtImagen.setText(SIN_IMAGEN);
+    }
+
+    static PanelReceta crearFormularioEdicion(String nombre, String ingredientes, String porciones, Object detalleGuardado, String pasos, String imagen,
                                                Consumer<DatosReceta> onGuardar, Runnable onCancelar) {
         PanelReceta formulario = new PanelReceta(true, onGuardar, onCancelar);
         formulario.txtNombreReceta.setText(nombre);
         formulario.txtPorciones.setText(porciones.replaceFirst("\\s+porciones?$", "").trim());
         formulario.txtPasos.setText(pasos);
+        formulario.rutaImagen = imagen;
+        formulario.txtImagen.setText(imagen == null || imagen.isBlank() ? SIN_IMAGEN : imagen);
         formulario.modeloTablaIngredientes.setRowCount(0);
 
         if (detalleGuardado instanceof List<?>) {
@@ -257,7 +334,7 @@ public class PanelReceta extends JPanel {
         String porcionesNuevas = txtPorciones.getText().trim();
         try {
             int cantidadPorciones = Integer.parseInt(porcionesNuevas);
-            if (nombreNuevo.isEmpty() || cantidadPorciones < 1 || modeloTablaIngredientes.getRowCount() == 0) {
+            if (nombreNuevo.isEmpty() || PLACEHOLDER_NOMBRE.equals(nombreNuevo) || cantidadPorciones < 1 || modeloTablaIngredientes.getRowCount() == 0) {
                 throw new IllegalArgumentException();
             }
 
@@ -272,7 +349,7 @@ public class PanelReceta extends JPanel {
                     modeloTablaIngredientes.getValueAt(fila, 2)
                 });
             }
-            return new DatosReceta(nombreNuevo, listaIngredientes.toString(), cantidadPorciones + " porciones", detalleIngredientes, txtPasos.getText());
+            return new DatosReceta(nombreNuevo, listaIngredientes.toString(), cantidadPorciones + " porciones", detalleIngredientes, txtPasos.getText(), rutaImagen);
         } catch (IllegalArgumentException ex) {
             JOptionPane.showMessageDialog(this, "Ingrese un nombre, al menos un ingrediente y una cantidad de porciones válida.", "Datos incompletos", JOptionPane.WARNING_MESSAGE);
             return null;
@@ -294,13 +371,15 @@ public class PanelReceta extends JPanel {
         final String porciones;
         final List<Object[]> detalleIngredientes;
         final String pasos;
+        final String imagen;
 
-        DatosReceta(String nombre, String ingredientes, String porciones, List<Object[]> detalleIngredientes, String pasos) {
+        DatosReceta(String nombre, String ingredientes, String porciones, List<Object[]> detalleIngredientes, String pasos, String imagen) {
             this.nombre = nombre;
             this.ingredientes = ingredientes;
             this.porciones = porciones;
             this.detalleIngredientes = detalleIngredientes;
             this.pasos = pasos;
+            this.imagen = imagen;
         }
     }
 }

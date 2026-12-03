@@ -9,9 +9,12 @@ import javax.swing.table.TableCellRenderer;
 
 import java.awt.*;
 import java.io.File;
+import java.math.BigDecimal;
 import java.net.URL;
 
 import java.sql.SQLException;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Catálogo de recetas guardadas en MySQL.
@@ -131,11 +134,19 @@ public class PanelListaRecetas extends JPanel {
             e -> actualizar()
         );
 
+        JButton editar = new JButton("Editar receta");
+        editar.addActionListener(e -> editarSeleccionada());
+
+        JButton eliminar = new JButton("Eliminar receta");
+        eliminar.addActionListener(e -> eliminarSeleccionada());
+
         JPanel sur =
             new JPanel(
                 new FlowLayout(FlowLayout.RIGHT)
             );
 
+        sur.add(editar);
+        sur.add(eliminar);
         sur.add(actualizar);
 
         card.add(sur, BorderLayout.SOUTH);
@@ -169,6 +180,104 @@ public class PanelListaRecetas extends JPanel {
                 "MySQL",
                 JOptionPane.ERROR_MESSAGE
             );
+        }
+    }
+
+    private int idRecetaSeleccionada() {
+        int filaSeleccionada = tabla.getSelectedRow();
+        if (filaSeleccionada < 0) {
+            JOptionPane.showMessageDialog(this, "Selecciona una receta de la lista.",
+                    "Sin selección", JOptionPane.WARNING_MESSAGE);
+            return -1;
+        }
+        int filaModelo = tabla.convertRowIndexToModel(filaSeleccionada);
+        return ((Number) modelo.getValueAt(filaModelo, 0)).intValue();
+    }
+
+    private void editarSeleccionada() {
+        int idReceta = idRecetaSeleccionada();
+        if (idReceta < 0) return;
+
+        try {
+            InventarioDAO.RecetaDetalle receta = new InventarioDAO().detalleReceta(idReceta);
+            StringBuilder nombresIngredientes = new StringBuilder();
+            for (Object[] ingrediente : receta.ingredientes) {
+                if (nombresIngredientes.length() > 0) nombresIngredientes.append(", ");
+                nombresIngredientes.append(ingrediente[1]);
+            }
+
+            final JDialog dialogo = new JDialog(
+                    SwingUtilities.getWindowAncestor(this),
+                    "Editar receta",
+                    Dialog.ModalityType.APPLICATION_MODAL);
+            PanelReceta formulario = PanelReceta.crearFormularioEdicion(
+                    receta.nombre,
+                    nombresIngredientes.toString(),
+                    receta.porciones + " porciones",
+                    receta.ingredientes,
+                    receta.instrucciones == null ? "" : receta.instrucciones,
+                    receta.imagen,
+                    datos -> {
+                        try {
+                            Map<Integer, BigDecimal> ingredientes = new LinkedHashMap<>();
+                            for (Object[] fila : datos.detalleIngredientes) {
+                                int idIngrediente = Integer.parseInt(String.valueOf(fila[0]));
+                                BigDecimal cantidad = new BigDecimal(
+                                        String.valueOf(fila[2]).trim().replace(",", "."));
+                                if (ingredientes.put(idIngrediente, cantidad) != null) {
+                                    throw new IllegalArgumentException("No repitas ingredientes en la receta.");
+                                }
+                            }
+                            new InventarioDAO().actualizarReceta(
+                                    idReceta,
+                                    datos.nombre,
+                                    Integer.parseInt(datos.porciones.replaceFirst("\\s+porciones?$", "").trim()),
+                                    datos.pasos,
+                                    datos.imagen,
+                                    ingredientes);
+                            JOptionPane.showMessageDialog(dialogo, "Receta actualizada correctamente.");
+                            dialogo.dispose();
+                            actualizar();
+                        } catch (SQLException | IllegalArgumentException ex) {
+                            JOptionPane.showMessageDialog(dialogo,
+                                    "No se pudo actualizar la receta: " + ex.getMessage(),
+                                    "Error", JOptionPane.ERROR_MESSAGE);
+                        }
+                    },
+                    dialogo::dispose);
+            dialogo.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+            dialogo.setContentPane(formulario);
+            dialogo.setSize(1000, 760);
+            dialogo.setLocationRelativeTo(this);
+            dialogo.setVisible(true);
+        } catch (SQLException e) {
+            JOptionPane.showMessageDialog(this,
+                    "No se pudo cargar la receta para editarla: " + e.getMessage(),
+                    "MySQL", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void eliminarSeleccionada() {
+        int idReceta = idRecetaSeleccionada();
+        if (idReceta < 0) return;
+        int filaModelo = tabla.convertRowIndexToModel(tabla.getSelectedRow());
+        String nombre = String.valueOf(modelo.getValueAt(filaModelo, 2));
+        int confirmar = JOptionPane.showConfirmDialog(
+                this,
+                "¿Eliminar la receta \"" + nombre + "\" del catálogo? Se conservará el historial.",
+                "Confirmar eliminación",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE);
+        if (confirmar != JOptionPane.YES_OPTION) return;
+
+        try {
+            new InventarioDAO().eliminarReceta(idReceta);
+            JOptionPane.showMessageDialog(this, "Receta eliminada del catálogo.");
+            actualizar();
+        } catch (SQLException e) {
+            JOptionPane.showMessageDialog(this,
+                    "No se pudo eliminar la receta: " + e.getMessage(),
+                    "MySQL", JOptionPane.ERROR_MESSAGE);
         }
     }
 

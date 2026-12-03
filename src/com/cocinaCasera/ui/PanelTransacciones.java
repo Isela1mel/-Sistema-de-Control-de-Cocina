@@ -1,6 +1,7 @@
 package com.cocinaCasera.ui;
 
 import com.cocinaCasera.dao.InventarioDAO;
+import com.cocinaCasera.dao.CaducidadDAO;   // [NUEVO]
 import javax.swing.*;
 import java.awt.*;
 import java.math.BigDecimal;
@@ -24,9 +25,17 @@ public class PanelTransacciones extends JPanel {
         g.gridx=0;g.gridy=3;card.add(lblFecha,g);g.gridx=1;card.add(fecha,g);
         g.gridx=0;g.gridy=4;card.add(new JLabel("Descripción:"),g);g.gridx=1;card.add(descripcion,g);
         JButton limpiar=new JButton("Limpiar"),procesar=new JButton("Procesar movimiento");JPanel botones=new JPanel(new FlowLayout(FlowLayout.RIGHT));botones.setOpaque(false);botones.add(limpiar);botones.add(procesar);g.gridx=1;g.gridy=5;card.add(botones,g);add(card,BorderLayout.CENTER);
-        tipo.addActionListener(e->actualizarTipo());limpiar.addActionListener(e->{cantidad.setText("100");descripcion.setText("");});procesar.addActionListener(e->procesar());cargarCombos();actualizarTipo();
+        tipo.addActionListener(e->actualizarTipo());limpiar.addActionListener(e->{cantidad.setText("100");descripcion.setText("");});procesar.addActionListener(e->procesar());cargarCombos();actualizarTipo();ingrediente.addActionListener(e->sugerirCaducidad());sugerirCaducidad();
     }
     private void cargarCombos(){try{ingrediente.removeAllItems();for(var x:dao.ingredientes())ingrediente.addItem(x);receta.removeAllItems();for(var x:dao.recetas())receta.addItem(x);}catch(SQLException e){error(e);}}
+    /** [NUEVO] Vuelve a leer ingredientes y recetas de MySQL (para ver los registrados después de abrir la app). */
+    public void recargar(){cargarCombos();sugerirCaducidad();}
+    /** [NUEVO] Caducidad predeterminada: hoy + días de vida útil del ingrediente (vacío si no tiene). */
+    private void sugerirCaducidad(){
+        try{InventarioDAO.Ingrediente i=(InventarioDAO.Ingrediente)ingrediente.getSelectedItem();if(i==null)return;
+            Integer dias=new CaducidadDAO().diasVidaUtil(i.id);fecha.setText(dias==null?"":LocalDate.now().plusDays(dias).toString());
+        }catch(SQLException e){/* se conserva la fecha actual */}
+    }
     private void actualizarTipo(){boolean consumo=tipo.getSelectedIndex()==2;selectorLayout.show(selector,consumo?"REC":"ING");lblCantidad.setVisible(!consumo);cantidad.setVisible(!consumo);lblFecha.setVisible(tipo.getSelectedIndex()==0);fecha.setVisible(tipo.getSelectedIndex()==0);}
     private void procesar(){try{int t=tipo.getSelectedIndex();if(t==2){InventarioDAO.Receta r=(InventarioDAO.Receta)receta.getSelectedItem();if(r==null)throw new IllegalArgumentException("No hay recetas registradas.");int p=Integer.parseInt(JOptionPane.showInputDialog(this,"¿Cuántas porciones deseas preparar?",r.porciones));dao.consumirReceta(r.id,p);JOptionPane.showMessageDialog(this,"Receta preparada. El inventario se descontó correctamente.");}
         else{InventarioDAO.Ingrediente i=(InventarioDAO.Ingrediente)ingrediente.getSelectedItem();if(i==null)throw new IllegalArgumentException("No hay ingredientes registrados.");BigDecimal q=new BigDecimal(cantidad.getText().trim().replace(",","."));String desc=descripcion.getText().trim();if(t==0){LocalDate d=fecha.getText().trim().isEmpty()?null:LocalDate.parse(fecha.getText().trim());dao.compra(i.id,q,d,desc.isEmpty()?"Compra de "+i.nombre:desc);JOptionPane.showMessageDialog(this,"Compra registrada y stock actualizado.");}else{dao.merma(i.id,q,desc.isEmpty()?"Merma de "+i.nombre:desc);JOptionPane.showMessageDialog(this,"Merma registrada y stock actualizado.");}}

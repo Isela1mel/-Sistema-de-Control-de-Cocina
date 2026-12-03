@@ -67,6 +67,110 @@ public class InventarioDAO {
         try(Connection c=ConexionBD.conectar()){c.setAutoCommit(false);try{int id;try(PreparedStatement p=c.prepareStatement("INSERT INTO receta(nombre,porciones_base,instrucciones,activa) VALUES(?,?,?,1)",Statement.RETURN_GENERATED_KEYS)){p.setString(1,nombre.trim());p.setInt(2,porciones);p.setString(3,instrucciones);p.executeUpdate();try(ResultSet r=p.getGeneratedKeys()){r.next();id=r.getInt(1);}}
             try(PreparedStatement p=c.prepareStatement("INSERT INTO receta_ingrediente(id_receta,id_ingrediente,cantidad_requerida) VALUES(?,?,?)")){for(Map.Entry<Integer,BigDecimal> e:ingredientes.entrySet()){p.setInt(1,id);p.setInt(2,e.getKey());p.setBigDecimal(3,e.getValue());p.addBatch();}p.executeBatch();}c.commit();}catch(Exception e){c.rollback();if(e instanceof SQLException)throw (SQLException)e;throw new SQLException(e);}}
     }
+
+    public static class RecetaDetalle {
+        public final String nombre;
+        public final int porciones;
+        public final String instrucciones;
+        public final String imagen;
+        public final List<Object[]> ingredientes;
+
+        public RecetaDetalle(String nombre, int porciones, String instrucciones, String imagen, List<Object[]> ingredientes) {
+            this.nombre = nombre;
+            this.porciones = porciones;
+            this.instrucciones = instrucciones;
+            this.imagen = imagen;
+            this.ingredientes = ingredientes;
+        }
+    }
+
+    public RecetaDetalle detalleReceta(int idReceta) throws SQLException {
+        String q = "SELECT r.nombre, r.porciones_base, r.instrucciones, r.imagen_url, " +
+                "ri.id_ingrediente, i.nombre AS ingrediente, ri.cantidad_requerida " +
+                "FROM receta r LEFT JOIN receta_ingrediente ri ON ri.id_receta = r.id_receta " +
+                "LEFT JOIN ingrediente i ON i.id_ingrediente = ri.id_ingrediente " +
+                "WHERE r.id_receta = ? AND r.activa = 1 ORDER BY i.nombre";
+        try (Connection c = ConexionBD.conectar();
+             PreparedStatement p = c.prepareStatement(q)) {
+            p.setInt(1, idReceta);
+            try (ResultSet r = p.executeQuery()) {
+                if (!r.next()) throw new SQLException("La receta no existe o está inactiva.");
+                String nombre = r.getString("nombre");
+                int porciones = r.getInt("porciones_base");
+                String instrucciones = r.getString("instrucciones");
+                String imagen = r.getString("imagen_url");
+                List<Object[]> ingredientes = new ArrayList<>();
+                do {
+                    int idIngrediente = r.getInt("id_ingrediente");
+                    if (!r.wasNull()) {
+                        ingredientes.add(new Object[]{
+                            idIngrediente,
+                            r.getString("ingrediente"),
+                            r.getBigDecimal("cantidad_requerida").stripTrailingZeros().toPlainString()
+                        });
+                    }
+                } while (r.next());
+                return new RecetaDetalle(nombre, porciones, instrucciones, imagen, ingredientes);
+            }
+        }
+    }
+
+    public void actualizarReceta(int idReceta, String nombre, int porciones, String instrucciones,
+            String imagen, Map<Integer, BigDecimal> ingredientes) throws SQLException {
+        if (nombre == null || nombre.trim().isEmpty() || porciones < 1 || ingredientes == null || ingredientes.isEmpty()) {
+            throw new IllegalArgumentException("Indica nombre, porciones e ingredientes.");
+        }
+        for (Map.Entry<Integer, BigDecimal> ingrediente : ingredientes.entrySet()) {
+            if (ingrediente.getKey() == null || ingrediente.getKey() < 1
+                    || ingrediente.getValue() == null || ingrediente.getValue().signum() <= 0) {
+                throw new IllegalArgumentException("Cada ingrediente debe tener una cantidad mayor que cero.");
+            }
+        }
+
+        try (Connection c = ConexionBD.conectar()) {
+            c.setAutoCommit(false);
+            try {
+                try (PreparedStatement p = c.prepareStatement(
+                        "UPDATE receta SET nombre = ?, porciones_base = ?, instrucciones = ?, imagen_url = ? " +
+                        "WHERE id_receta = ? AND activa = 1")) {
+                    p.setString(1, nombre.trim());
+                    p.setInt(2, porciones);
+                    p.setString(3, instrucciones);
+                    if (imagen == null || imagen.trim().isEmpty()) p.setNull(4, Types.VARCHAR);
+                    else p.setString(4, imagen.trim());
+                    p.setInt(5, idReceta);
+                    if (p.executeUpdate() != 1) throw new SQLException("La receta no existe o está inactiva.");
+                }
+                try (PreparedStatement p = c.prepareStatement("DELETE FROM receta_ingrediente WHERE id_receta = ?")) {
+                    p.setInt(1, idReceta);
+                    p.executeUpdate();
+                }
+                try (PreparedStatement p = c.prepareStatement(
+                        "INSERT INTO receta_ingrediente(id_receta, id_ingrediente, cantidad_requerida) VALUES(?,?,?)")) {
+                    for (Map.Entry<Integer, BigDecimal> ingrediente : ingredientes.entrySet()) {
+                        p.setInt(1, idReceta);
+                        p.setInt(2, ingrediente.getKey());
+                        p.setBigDecimal(3, ingrediente.getValue());
+                        p.addBatch();
+                    }
+                    p.executeBatch();
+                }
+                c.commit();
+            } catch (Exception e) {
+                c.rollback();
+                if (e instanceof SQLException) throw (SQLException) e;
+                throw new SQLException(e);
+            }
+        }
+    }
+
+    public void eliminarReceta(int idReceta) throws SQLException {
+        try (Connection c = ConexionBD.conectar();
+             PreparedStatement p = c.prepareStatement("UPDATE receta SET activa = 0 WHERE id_receta = ? AND activa = 1")) {
+            p.setInt(1, idReceta);
+            if (p.executeUpdate() != 1) throw new SQLException("La receta no existe o ya está inactiva.");
+        }
+    }
     
     public List<Object[]> listaRecetas() throws SQLException {
 
@@ -181,6 +285,40 @@ public class InventarioDAO {
             }
         }
         return out;
+    }
+
+    public void eliminarDelHistorial(List<Long> idsTransaccion) throws SQLException {
+        if (idsTransaccion == null || idsTransaccion.isEmpty()) {
+            throw new IllegalArgumentException("Selecciona al menos un movimiento.");
+        }
+        for (Long id : idsTransaccion) {
+            if (id == null || id <= 0) {
+                throw new IllegalArgumentException("El identificador del movimiento no es válido.");
+            }
+        }
+
+        Set<Long> idsUnicos = new LinkedHashSet<>(idsTransaccion);
+        try (Connection c = ConexionBD.conectar()) {
+            c.setAutoCommit(false);
+            try (PreparedStatement detalles = c.prepareStatement(
+                        "DELETE FROM detalle_transaccion WHERE id_transaccion = ?");
+                 PreparedStatement transaccion = c.prepareStatement(
+                        "DELETE FROM transaccion WHERE id_transaccion = ?")) {
+                for (Long id : idsUnicos) {
+                    detalles.setLong(1, id);
+                    detalles.executeUpdate();
+
+                    transaccion.setLong(1, id);
+                    if (transaccion.executeUpdate() != 1) {
+                        throw new SQLException("No se encontró el movimiento con ID " + id + ".");
+                    }
+                }
+                c.commit();
+            } catch (SQLException e) {
+                c.rollback();
+                throw e;
+            }
+        }
     }
 
     private String formatHistoryQuantity(String type, List<String> details, BigDecimal total, String unit, int count) {

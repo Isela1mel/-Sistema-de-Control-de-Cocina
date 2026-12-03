@@ -1,0 +1,12 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "java",
+      "name": "Cocina Casera",
+      "request": "launch",
+      "mainClass": "com.cocinaCasera.MainFrame",
+      "env": { "DB_USER": "cocina", "DB_PASSWORD": "cocina123" }
+    }
+  ]
+}

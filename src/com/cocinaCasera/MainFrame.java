@@ -18,6 +18,11 @@ public class MainFrame extends JFrame {
     private PanelHistorialTransaccion panelHistorial;
     private PanelListaRecetas panelListaRecetas;
     private PanelPlanificador panelPlanificador;
+    private PanelReceta panelReceta;                  // [NUEVO]
+    private PanelTransacciones panelTransacciones;    // [NUEVO]
+    private PanelReporteSuministro panelReporte;      // [NUEVO]
+    private PanelAlertasCaducidad panelAlertas;       // [NUEVO]
+    private PanelListaCompras panelCompras;           // [NUEVO]
 
     public MainFrame() {
         setTitle("Sistema Inteligente de Control de Cocina Casera (Escritorio)");
@@ -54,6 +59,9 @@ public class MainFrame extends JFrame {
         JButton btnTransacciones = crearBotonMenu("Transacciones");
         JButton btnHistorial = crearBotonMenu("Historial Movimientos"); // NUEVO BOTÓN
         JButton btnPlanificador = crearBotonMenu("Planificador Compras");
+        JButton btnReporte = crearBotonMenu("Reporte de Suministro");          // [NUEVO]
+        JButton btnAlertas = crearBotonMenu("Alertas de Caducidad");           // [NUEVO]
+        JButton btnCompras = crearBotonMenu("Lista de Compras (Faltantes)");   // [NUEVO]
         
         JButton btnLogout = crearBotonMenu("Cerrar Sesión");
         btnLogout.setForeground(new Color(252, 165, 165));
@@ -72,6 +80,12 @@ public class MainFrame extends JFrame {
         panelMenuLateral.add(btnHistorial); // NUEVO ENLACE EN MENÚ
         panelMenuLateral.add(Box.createRigidArea(new Dimension(0, 6)));
         panelMenuLateral.add(btnPlanificador);
+        panelMenuLateral.add(Box.createRigidArea(new Dimension(0, 6)));   // [NUEVO]
+        panelMenuLateral.add(btnReporte);                                  // [NUEVO]
+        panelMenuLateral.add(Box.createRigidArea(new Dimension(0, 6)));   // [NUEVO]
+        panelMenuLateral.add(btnAlertas);                                  // [NUEVO]
+        panelMenuLateral.add(Box.createRigidArea(new Dimension(0, 6)));   // [NUEVO]
+        panelMenuLateral.add(btnCompras);                                  // [NUEVO]
         panelMenuLateral.add(Box.createVerticalGlue());
         panelMenuLateral.add(btnLogout);
 
@@ -85,6 +99,7 @@ public class MainFrame extends JFrame {
         PanelLogin panelLogin = new PanelLogin(e -> {
             panelMenuLateral.setVisible(true);
             cambiarVista("DASHBOARD");
+            avisarCaducidades();   // [NUEVO]
         });
 
         // Registro de todos los paneles en el CardLayout
@@ -94,12 +109,20 @@ public class MainFrame extends JFrame {
         panelListaRecetas = new PanelListaRecetas();
         panelContenidoCentral.add(panelListaRecetas, "RECETAS_LISTA");
         panelContenidoCentral.add(new PanelIngrediente(), "INGREDIENTE");
-        panelContenidoCentral.add(new PanelReceta(), "RECETA");
-        panelContenidoCentral.add(new PanelTransacciones(), "TRANSACCIONES");
+        panelReceta = new PanelReceta();   // [NUEVO] se guarda la referencia para recargar ingredientes
+        panelContenidoCentral.add(panelReceta, "RECETA");
+        panelTransacciones = new PanelTransacciones();   // [NUEVO] se guarda la referencia para recargar combos
+        panelContenidoCentral.add(panelTransacciones, "TRANSACCIONES");
         panelHistorial = new PanelHistorialTransaccion();
         panelContenidoCentral.add(panelHistorial, "HISTORIAL"); // NUEVO PANEL REGISTRADO
         panelPlanificador = new PanelPlanificador();
         panelContenidoCentral.add(panelPlanificador, "PLANIFICADOR");
+        panelReporte = new PanelReporteSuministro();    // [NUEVO]
+        panelContenidoCentral.add(panelReporte, "REPORTE");
+        panelAlertas = new PanelAlertasCaducidad();     // [NUEVO]
+        panelContenidoCentral.add(panelAlertas, "ALERTAS");
+        panelCompras = new PanelListaCompras();         // [NUEVO]
+        panelContenidoCentral.add(panelCompras, "COMPRAS");
 
         add(panelContenidoCentral, BorderLayout.CENTER);
 
@@ -111,6 +134,9 @@ public class MainFrame extends JFrame {
         btnTransacciones.addActionListener(e -> cambiarVista("TRANSACCIONES"));
         btnHistorial.addActionListener(e -> cambiarVista("HISTORIAL")); // NUEVO LISTENER ASIGNADO
         btnPlanificador.addActionListener(e -> cambiarVista("PLANIFICADOR"));
+        btnReporte.addActionListener(e -> cambiarVista("REPORTE"));    // [NUEVO]
+        btnAlertas.addActionListener(e -> cambiarVista("ALERTAS"));    // [NUEVO]
+        btnCompras.addActionListener(e -> cambiarVista("COMPRAS"));    // [NUEVO]
 
         btnLogout.addActionListener(e -> {
             panelMenuLateral.setVisible(false); // Ocultar menú al volver al login
@@ -135,12 +161,33 @@ public class MainFrame extends JFrame {
         return btn;
     }
 
+    /** [NUEVO] Alerta de caducidad al iniciar sesión: avisa si hay lotes vencidos o por vencer (7 días). */
+    private void avisarCaducidades() {
+        try {
+            int[] n = new com.cocinaCasera.dao.CaducidadDAO().contar(7);
+            if (n[0] + n[1] == 0) return;
+            JOptionPane.showMessageDialog(this,
+                (n[0] > 0 ? n[0] + " lote(s) VENCIDO(S) con existencia.\n" : "")
+                + (n[1] > 0 ? n[1] + " lote(s) por caducar en los próximos 7 días.\n" : "")
+                + "\nRevisa el módulo «Alertas de Caducidad».",
+                "Alertas de caducidad", JOptionPane.WARNING_MESSAGE);
+        } catch (Exception ignorado) {
+            // Si la base no responde, las pantallas que consultan datos ya muestran el error.
+        }
+    }
+
     private void cambiarVista(String nombreVista) {
         cardLayout.show(panelContenidoCentral, nombreVista);
         if ("DASHBOARD".equals(nombreVista) && panelDashboard != null) panelDashboard.actualizar();
         if ("HISTORIAL".equals(nombreVista) && panelHistorial != null) panelHistorial.actualizar();
         if ("RECETAS_LISTA".equals(nombreVista) && panelListaRecetas != null) panelListaRecetas.actualizar();
         if ("PLANIFICADOR".equals(nombreVista) && panelPlanificador != null) panelPlanificador.actualizar();
+        // [NUEVO] Los combos de ingredientes/recetas se vuelven a leer de MySQL al entrar a estas pantallas
+        if ("RECETA".equals(nombreVista) && panelReceta != null) panelReceta.recargarIngredientes();
+        if ("TRANSACCIONES".equals(nombreVista) && panelTransacciones != null) panelTransacciones.recargar();
+        if ("REPORTE".equals(nombreVista) && panelReporte != null) panelReporte.actualizar();
+        if ("ALERTAS".equals(nombreVista) && panelAlertas != null) panelAlertas.actualizar();
+        if ("COMPRAS".equals(nombreVista) && panelCompras != null) panelCompras.actualizar();
     }
 
     public static void main(String[] args) {
